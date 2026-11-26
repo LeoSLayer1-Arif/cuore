@@ -313,9 +313,9 @@ function drawReport(r, m) {
   r.text("One reading per second · time is minutes:seconds from the session start", W - M, y + 12, { size: 8, font: "mono", color: RC.muted, align: "right" });
   y += 26;
   const charts = [
-    ["Heart rate", "heart_rate", RC.heart, "bpm", "Solid = reliable · dashed = provisional (weak signal) · grey dashed line = baseline · shaded = elevated"],
+    ["Heart rate", "heart_rate", RC.heart, "bpm", "Solid = reliable · dashed = provisional (weak signal or sudden jump) · grey dashed line = baseline · shaded = elevated"],
     ["Breathing", "breathing_rate", RC.breath, "/min", "Each reading averages the previous 30 s · dashed = provisional (head motion) · gaps = no reading"],
-    ["Blinks", "blink_rate", RC.blink, "/min", "Solid = counted over a full 60 s · dashed = counted over less (provisional)"],
+    ["Blinks", "blink_rate", RC.blink, "/min", "Solid = reliable · dashed = provisional (under 30 s, face out of view or low frame rate)"],
     ["Heart signal quality", "quality", RC.ink2, "", `0 to 1 · heart rate counts as reliable only above ${passText().replace(/^its /, "the ")} (green)`],
   ];
   for (const [title, key, color, unit, note] of charts) {
@@ -352,11 +352,11 @@ function drawReport(r, m) {
   y += 28;
   const notes = [
     ["Reliable", "The value passed its own quality check. Only reliable heart-rate seconds after the first 10 s calibration are averaged."],
-    ["Provisional", "The estimator produced a value but its quality was at or below the pass line (heart rate), it came from head motion because the shoulders weren't in view (breathing), or the count covered less than its full window (blinks). Shown, labelled, never averaged as reliable."],
+    ["Provisional", "The estimator produced a value but its quality was at or below the pass line or it jumped over 15 bpm from the recent readings (heart rate), it came from head motion because the shoulders weren't in view (breathing), or too little time was counted, the face was often out of view or the frame rate was low (blinks). Shown, labelled, never averaged as reliable."],
     ["Unavailable", "No reading: not enough signal yet, quality too low (breathing), or the face was out of view. Left blank, never filled in."],
     ["Heart rate", `Remote photoplethysmography (rPPG): a neural model (FacePhys, via open-rppg) recovers the pulse wave from skin-colour changes. 10 s window, updated each second; reliable only when signal quality is above ${sqiPass() === null ? "its pass line" : sqiPass().toFixed(2)}.`],
-    ["Breathing", "Dense optical flow (Farnebäck) on the chest and shoulders below the chin, or head motion as a provisional fallback when the shoulders aren't in view. 5.1 to 36 breaths/min, 30 s window, needs 20 s; shown only when the breathing peak is at least -3 dB above the noise."],
-    ["Blinks", "Eye aspect ratio from 478 face landmarks; a blink is a short drop below 75 % of your open level. Counted over the last 60 s; provisional until the full window is counted."],
+    ["Breathing", "Dense optical flow (Farnebäck) on the chest and shoulders below the chin, or head motion as a provisional fallback when the shoulders aren't in view. 5.1 to 36 breaths/min, 30 s window, needs 20 s; shown only when the breathing peak is at least +2 dB above the noise."],
+    ["Blinks", "Eye aspect ratio from 478 face landmarks; a blink is a short drop below 75 % of your open level. Counted over up to the last 60 s; reliable from 30 s with the face in view for 90 % of it and at least 15 frames per second."],
     ["Composure", "A comparison with your own baselines, not a measure of stress. Elevated when blinks fall below 60 % of baseline (and at least 3/min lower), or when two of these happen together: heart rate +15 %, breathing +25 %, fewer blinks."],
   ];
   for (const [k, v] of notes) {
@@ -476,7 +476,7 @@ function reportCsv() {
     s.br === null ? null : Number(s.br.toFixed(1)),
     s.br === null ? "no_reading" : s.brState === "reliable" ? "measured" : "provisional",
     s.blink === null ? null : Number(s.blink.toFixed(1)),
-    s.blink === null ? "no_reading" : s.blinkFull ? "full_60s_window" : "provisional",
+    s.blink === null ? "no_reading" : s.blinkFull ? "reliable" : "provisional",
     COMPOSURE[s.state] || "no_reading",
   ]);
   // empty cell = no reading; the status column next to it says why

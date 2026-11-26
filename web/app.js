@@ -8,14 +8,15 @@ const REARM_CALM_MS = 30000;      // pop-up can return only after 30 s of unbrok
 const BASELINE_SEC = 60;
 // Test switches for validation runs (defaults are the current pipeline):
 //   ?jpeg=0.97     JPEG quality of uploaded frames (default 0.92)
-//   ?inflight=2    allow two uploads in flight (default 1; safe, see server push())
+//   ?inflight=1    one upload in flight at a time (default 2; safe, see server push()).
+//                  With one, any round trip over 33 ms halved a 30 fps camera to 15 fps.
 //   ?lock=0        skip the exposure/white-balance lock attempt
 const TEST = (() => {
   const q = new URLSearchParams(location.search);
   const jpeg = parseFloat(q.get("jpeg"));
   return {
     jpeg: Number.isFinite(jpeg) ? Math.min(0.99, Math.max(0.5, jpeg)) : 0.92,
-    inflight: q.get("inflight") === "2" ? 2 : 1,
+    inflight: q.get("inflight") === "1" ? 1 : 2,
     lock: q.get("lock") !== "0",
     diag: q.has("diag"),
   };
@@ -27,7 +28,7 @@ const TIPS = [
   "Sit back a little so your shoulders are in view. Breathing reads best from the chest.",
   "Stay still and breathe as you normally do. Talking changes your breathing.",
   "Keep this tab in front. Chrome pauses the camera in background tabs.",
-  "Blink naturally. Blink rate needs a full minute before it counts.",
+  "Blink naturally. Blink rate gets steadier the longer it counts.",
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -86,7 +87,7 @@ function mountHearts() {
 
 function showScreen(name) {
   app.screen = name;
-  for (const s of ["start", "calibrate", "app"]) $("screen-" + s).hidden = s !== name;
+  for (const s of ["auth", "start", "calibrate", "app", "reports"]) $("screen-" + s).hidden = s !== name;
   if (name !== "app") { $("notice").hidden = true; $("notif-panel").hidden = true; }
   window.scrollTo(0, 0);
 }
@@ -245,13 +246,8 @@ async function pairDevice(code) {
     return false;
   }
   showPairForm(false);
+  refreshAccount();           // paired: now ask who is signed in
   return true;
-}
-
-// On load: in home Wi-Fi mode an unpaired device sees the pairing form; otherwise nothing changes.
-async function checkPairing() {
-  const r = await fetch("/api/readings", { cache: "no-store" }).catch(() => null);
-  showPairForm(!!r && r.status === 401);
 }
 
 // ---------------------------------------------------------------- background + interruptions
@@ -392,11 +388,12 @@ async function startSession() {
   app.events = [];
   app.exercises = [];
   app.last = null;
+  newSessionRecord();         // who this session belongs to, and its save id (account.js)
   calibrationDone = false;
   resetNotices();
   $("btn-back").hidden = false;
   $("quick-bar").hidden = !app.quick;
-  $("screen-app").classList.remove("ended");
+  $("screen-app").classList.remove("ended", "saved");
   pausedForBackground = false;
   $("btn-breathe").hidden = app.quick;   // a 1-minute exercise doesn't fit in 45 s
   if (app.source === "browser") { app.sending = true; pump(); }
@@ -466,6 +463,7 @@ function endSession() {
   $("notice").hidden = true;
   showBanner("");
   showView("summary");
+  saveSession();              // into the signed-in account (account.js)
 }
 
 // ================================================================ signal quality (5 bars)
@@ -505,6 +503,10 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // The server decides per sample (capture time >= 10 s and a good heart signal); the page
 // only averages what the server marked, so the rule lives in one place.
 const CALIBRATION_SEC = 10;
+// A blink rate is trusted when enough time was counted, the face was in view for
+// nearly all of it (unseen blinks make the rate too low) and enough frames were
+// processed (a blink lasts only a few frames). Otherwise it is shown as provisional.
+const BLINK_MIN_SEC = 30, BLINK_MIN_FACE = 0.9, BLINK_MIN_FPS = 15;
 const avgSamples = () => app.history.filter((s) => s.hr !== null && s.inAvg);
 
 function metricStatus(d) {
@@ -516,6 +518,10 @@ function metricStatus(d) {
   let heart;
   if (!face) heart = { state: "none", text: "no face in view" };
   else if (d.heart_rate === null) heart = { state: "collecting", text: "measuring · about 10 s of steady signal" };
+  else if (d.signal_status === "good" && d.heart_jump) {
+    const from = typeof d.heart_jump_from === "number" ? ` from your recent ${d.heart_jump_from.toFixed(0)}` : "";
+    heart = { state: "provisional", jump: true, text: `provisional · sudden jump${from} bpm, likely movement or light` };
+  }
   else if (d.signal_status === "good") heart = { state: "reliable", text: `reliable · heart signal ${qText}` };
   else heart = { state: "provisional", text: `provisional · heart signal ${qText}, at or below ${passText()}` };
 
@@ -534,14 +540,18 @@ function metricStatus(d) {
 
   let blink;
   const win = dg.blink_window_sec, ratio = dg.face_ratio_60s;
-  const missing = ratio !== undefined && ratio !== null && ratio < 0.8 ? ` · face missing ${Math.round((1 - ratio) * 100)}% of the last minute` : "";
+  const counted = typeof win === "number" ? Math.floor(win) : null;
+  const doubts = [];
+  if (counted !== null && counted < BLINK_MIN_SEC) doubts.push(`only ${counted} s counted, needs ${BLINK_MIN_SEC} s`);
+  if (typeof ratio === "number" && ratio < BLINK_MIN_FACE) doubts.push(`face missing ${Math.round((1 - ratio) * 100)}% of that time`);
+  if (typeof d.processed_fps === "number" && d.processed_fps < BLINK_MIN_FPS) doubts.push(`under ${BLINK_MIN_FPS} frames per second`);
   if (d.blink_rate === null) {
-    blink = face ? { state: "collecting", text: `collecting${win !== undefined && win !== null ? ` · ${Math.floor(win)} of 10 s` : " · about 10 s"}` }
+    blink = face ? { state: "collecting", text: `collecting${counted !== null ? ` · ${counted} of 5 s` : " · about 5 s"}` }
       : { state: "none", text: "insufficient face-landmark data" };
-  } else if (win !== undefined && win !== null && win < 60) {
-    blink = { state: "provisional", text: `provisional · counted over ${Math.floor(win)} of 60 s${missing}` };
+  } else if (doubts.length) {
+    blink = { state: "provisional", text: `provisional · ${doubts.join(" · ")}` };
   } else {
-    blink = { state: missing ? "provisional" : "reliable", text: `counted over the last 60 s${missing}` };
+    blink = { state: "reliable", text: counted === null ? "reliable" : `counted over the last ${counted} s` };
   }
   return { heart, breath, blink };
 }
@@ -589,12 +599,11 @@ function renderCalibration(d) {
     li.classList.toggle("ok", !!checks[li.dataset.check]);
     const small = li.querySelector("small"), key = li.dataset.check;
     if (st[key]) { small.textContent = cap(st[key].text); small.dataset.state = st[key].state; }
-    if (key === "blink" && app.quick && d.blink_rate === null) small.textContent = "Provisional at best in 45 s (needs 60 s)";
   }
   document.querySelector(".face-guide").classList.toggle("ok", !!d.face_found);
   $("cal-face").textContent = d.face_found ? "Face found" : "Looking for your face";
   $("cal-lede").textContent = app.quick
-    ? `Quick read: ${Math.max(0, Math.ceil(QUICK_SEC - sessionSec()))} s left. Heart rate and breathing can be measured in this time; blink rate stays provisional and no baseline can form.`
+    ? `Quick read: ${Math.max(0, Math.ceil(QUICK_SEC - sessionSec()))} s left. Heart rate, breathing and blink rate can be measured in this time; no baseline can form.`
     : "Readings appear as soon as each one is ready. Your baseline keeps learning in the background, separately for heart rate, breathing and blinks.";
   renderQuality("cal-q", "cal-q-text", d);
 
@@ -703,7 +712,7 @@ function renderLive(d) {
   $("hero-bpm").classList.toggle("provisional", provisional);
   let delta;
   if (hr === null) delta = st.heart.text[0].toUpperCase() + st.heart.text.slice(1);
-  else if (provisional) delta = `Provisional: heart signal at or below ${passText()}`;
+  else if (provisional) delta = st.heart.jump ? cap(st.heart.text) : `Provisional: heart signal at or below ${passText()}`;
   else if (b.heart_rate !== null) {
     const diff = Math.round(hr - b.heart_rate);
     delta = diff === 0 ? `At your baseline of ${b.heart_rate.toFixed(0)}`
@@ -719,6 +728,7 @@ function renderLive(d) {
   renderTide(d.breath_wave);
   $("tide-label").textContent = `Breathing · ${st.breath.text}`;
   $("heart-caption").textContent = hr === null ? "Waiting for a heart rate. The heart stays still until there's a real reading."
+    : provisional && st.heart.jump ? "This reading jumped far from your recent ones, which a resting heart doesn't do, so it's provisional and the heart isn't animated."
     : provisional ? `Heart signal weak (${qualityLevel(d) ? qualityLevel(d).text : "--"}). The rate is provisional, so the heart isn't animated. The dashed ring is the unreliable pulse wave.`
     : `The heart beats at your measured average, ${hr.toFixed(0)} bpm. The ring is your pulse wave from the last 6 s.`;
 
@@ -1057,9 +1067,23 @@ function summaryData() {
     n, face: H.filter((s) => s.face).length,
     hrAll, hrRel, hrAvg, hrMean: meanOfKey(hrAvg, "hr"), hrRange: range(hrAvg, "hr"),
     brAll, br, brMean: meanOfKey(br, "br"), brRange: range(br, "br"),
-    blink, blinkFull, blinkLast: blink.length ? blink[blink.length - 1] : null, blinkFullMean: meanOfKey(blinkFull, "blink"),
+    blink, blinkFull, ...blinkHeadline(blink, blinkFull),
     qMean: meanOfKey(qs, "q"),
     judged, calm: judged.filter((s) => s.state === "calm").length,
+  };
+}
+
+// The session's blink rate. Past a minute it is the average of the reliable readings
+// taken over a full 60 s window. In a shorter session each reading covers everything
+// counted so far, so the latest one is the best. `blinkValue` is the reliable rate (or
+// null); `blinkLast` is the latest reading of any kind, shown as provisional.
+function blinkHeadline(all, reliable) {
+  const full = reliable.filter((s) => (s.elapsed ?? s.t) >= 60);
+  const last = reliable.length ? reliable[reliable.length - 1] : null;
+  return {
+    blinkLast: all.length ? all[all.length - 1] : null,
+    blinkValue: full.length ? meanOfKey(full, "blink") : last ? last.blink : null,
+    blinkBasis: full.length ? "average of 60 s counts" : last ? `counted over ${Math.round(Math.min(60, last.elapsed ?? last.t))} s` : "",
   };
 }
 
@@ -1078,13 +1102,16 @@ function renderSummary() {
   const end = app.sessionEnded ? app.sessionEnd : Date.now();
   const dur = app.sessionStart ? (end - app.sessionStart) / 1000 : 0;
   const when = app.sessionStart ? new Date(app.sessionStart).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-  $("sum-when").textContent = `${app.sessionEnded ? "Session report" : "Session report · in progress"}${when ? " · started " + when : ""}`;
+  const day = app.saved ? new Date(app.sessionStart).toLocaleDateString([], { dateStyle: "long" }) + " · " : "";
+  const kind = app.saved ? "Saved report" : app.sessionEnded ? "Session report" : "Session report · in progress";
+  $("sum-when").textContent = `${kind}${when ? " · " + day + "started " + when : ""}`;
   $("sum-title").textContent = app.quick ? `Quick read, ${mmss(dur)}` : `Session of ${mmss(dur)}`;
   $("btn-back").hidden = app.sessionEnded;
+  $("btn-reports").hidden = !app.sessionEnded;
 
   const quick = $("rep-quick");
   quick.hidden = !app.quick;
-  if (app.quick) quick.textContent = "45-second quick read (experimental). No personal baseline can form in 45 s, because each baseline needs 60 s after its first valid reading, so there is no composure result and no comparison with your baseline. Blink rates are counted over less than the full 60 s window, so they are provisional. Heart rate and breathing use the same quality checks as a full session.";
+  if (app.quick) quick.textContent = "45-second quick read (experimental). No personal baseline can form in 45 s, because each baseline needs 60 s after its first valid reading, so there is no composure result and no comparison with your baseline. A blink rate counted over less than a minute is a rougher estimate. Every measurement uses the same quality checks as a full session.";
 
   // overview
   const relPct = S.n ? S.hrRel.length / S.n : 0;
@@ -1099,10 +1126,10 @@ function renderSummary() {
     S.brMean === null ? (S.brAll.length ? `${S.brAll.length} s of head-motion readings only; not averaged` : app.quick ? "Needs 20 s of steady signal" : "No breathing readings")
       : `${S.br.length} s of readings · range ${S.brRange[0].toFixed(1)}–${S.brRange[1].toFixed(1)}` + (b.breathing_rate != null ? ` · baseline ${b.breathing_rate.toFixed(1)}` : ""),
     S.brMean === null, S.brMean === null ? (S.brAll.length ? ["Provisional only", "warn"] : ["Unavailable", "na"]) : ["Measured", "ok"]);
-  if (S.blinkFull.length) {
-    setOv("ov-bl", S.blinkFullMean.toFixed(0), `Average of full 60 s counts (${S.blinkFull.length} s)` + (b.blink_rate != null ? ` · baseline ${b.blink_rate.toFixed(0)}` : ""), false, ["Full 60 s window", "ok"]);
+  if (S.blinkValue !== null) {
+    setOv("ov-bl", S.blinkValue.toFixed(0), cap(S.blinkBasis) + (b.blink_rate != null ? ` · baseline ${b.blink_rate.toFixed(0)}` : ""), false, ["Reliable", "ok"]);
   } else if (S.blinkLast) {
-    setOv("ov-bl", `≈${S.blinkLast.blink.toFixed(0)}`, "Last count covered under 60 s", false, ["Provisional", "warn"]);
+    setOv("ov-bl", `≈${S.blinkLast.blink.toFixed(0)}`, "Too little time, face out of view or low frame rate", false, ["Provisional", "warn"]);
   } else setOv("ov-bl", "--", "No blink-rate readings", true, ["Unavailable", "na"]);
   setOv("ov-q", pctText(S.hrRel.length, S.n), S.qMean === null ? "Of seconds with readings" : `Of seconds with readings · mean quality ${S.qMean.toFixed(2)}${sqiPass() === null ? "" : ` (good above ${sqiPass().toFixed(2)})`}`, !S.n,
     !S.n ? ["No data", "na"] : relPct >= 0.6 ? ["Good", "ok"] : ["Often weak", "warn"]);
@@ -1153,7 +1180,7 @@ function renderSummary() {
   const statLine = {
     heart_rate: S.hrAll.length ? `${S.hrRel.length} reliable s · ${S.hrAll.length - S.hrRel.length} provisional s · ${S.n - S.hrAll.length} s without a reading` : "",
     breathing_rate: S.brAll.length ? `${S.br.length} reliable s · ${S.brAll.length - S.br.length} provisional s (head motion) · ${S.n - S.brAll.length} s without a reading` : "",
-    blink_rate: S.blink.length ? `${S.blinkFull.length} s counted over a full 60 s · ${S.blink.length - S.blinkFull.length} s provisional` : "",
+    blink_rate: S.blink.length ? `${S.blinkFull.length} reliable s · ${S.blink.length - S.blinkFull.length} provisional s` : "",
   };
   for (const el of document.querySelectorAll("[data-stats]")) el.textContent = statLine[el.dataset.stats] || "";
 
@@ -1202,7 +1229,7 @@ function findings(S, b) {
     out.push(["bad", ["Heart rate", `was never reliable: the heart signal never rose above ${passText()}${S.qMean !== null ? ` (mean ${S.qMean.toFixed(2)})` : ""}. Even light from the front usually helps.`]]);
   } else out.push(["bad", ["Heart rate", "was not measured."]]);
   if (S.hrAll.length > S.hrRel.length && S.hrRel.length) {
-    out.push(["warn", ["Weak-signal seconds", `(${S.hrAll.length - S.hrRel.length} s) are drawn dotted and left out of the average.`]]);
+    out.push(["warn", ["Provisional heart seconds", `(${S.hrAll.length - S.hrRel.length} s: weak signal or a sudden jump) are drawn dotted and left out of the average.`]]);
   }
   if (S.br.length) out.push(["ok", ["Breathing", `was measured for ${pctText(S.br.length, S.n)} of the session, averaging ${S.brMean.toFixed(1)} breaths/min.`]]);
   else if (S.brAll.length) out.push(["warn", ["Breathing", "came only from head motion (shoulders not in view), so it was provisional and isn't averaged."]]);
@@ -1210,8 +1237,8 @@ function findings(S, b) {
   if (S.br.length && S.brAll.length > S.br.length) {
     out.push(["warn", ["Head-motion seconds", `(${S.brAll.length - S.br.length} s) of breathing are drawn dotted and left out of the average.`]]);
   }
-  if (S.blinkFull.length) out.push(["ok", ["Blinks", `averaged ${S.blinkFullMean.toFixed(0)}/min over full 60 s windows.`]]);
-  else if (S.blinkLast) out.push(["warn", ["Blinks", `≈${S.blinkLast.blink.toFixed(0)}/min, counted over less than 60 s, so provisional.`]]);
+  if (S.blinkValue !== null) out.push(["ok", ["Blinks", `were ${S.blinkValue.toFixed(0)}/min (${S.blinkBasis}).`]]);
+  else if (S.blinkLast) out.push(["warn", ["Blinks", `≈${S.blinkLast.blink.toFixed(0)}/min, provisional: too little time was counted, the face was out of view or the frame rate was low.`]]);
   else out.push(["bad", ["Blinks", "were not counted."]]);
   if (S.face < S.n) out.push([S.face / S.n >= 0.9 ? "" : "warn", ["Face in view", `for ${pctText(S.face, S.n)} of the session; readings pause while it's missing.`]]);
   const cmp = [["heart_rate", S.hrMean, 0, "Heart rate", 1.15], ["breathing_rate", S.brMean, 1, "Breathing", 1.25]];
@@ -1278,6 +1305,7 @@ async function poll() {
     showBanner("Can't reach the CUORE server. Is server.py still running?");
     return;
   }
+  if (app.sessionEnded) return;               // ended while this request was on its way
   if (d === null) {                           // 401: the server restarted with a new pairing code
     showBanner("This device is no longer paired (the server restarted). End the session and pair again.");
     return;
@@ -1609,7 +1637,5 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("pair-form").addEventListener("submit", (e) => { e.preventDefault(); pairDevice($("pair-code").value); });
-  showScreen("start");
-  checkPairing();
   setInterval(poll, POLL_MS);
 });
