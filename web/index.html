@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
   <script src="/static/report.js" defer></script>
+  <script src="/static/account.js" defer></script>
 </head>
 <body>
 
@@ -50,11 +51,55 @@
     </div>
   </aside>
 
-  <!-- ===================================================== START -->
-  <section id="screen-start" class="screen screen-start" aria-labelledby="start-title">
+  <!-- ===================================================== SIGN IN -->
+  <section id="screen-auth" class="screen" aria-labelledby="auth-title" hidden>
     <header class="bar">
       <a class="brand" href="/" aria-label="CUORE home"><img class="logo" src="/static/logo.png" alt="CUORE"></a>
       <span class="bar-note mono">Runs on this computer</span>
+    </header>
+
+    <div class="auth">
+      <p class="kicker">Your profile</p>
+      <h1 id="auth-title" class="headline md">Sign in</h1>
+      <p class="lede sm">Your session reports are saved to your account, so you can open them again later.</p>
+      <form id="auth-form" class="auth-form">
+        <label>Username <input id="auth-user" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" required></label>
+        <label>Password <input id="auth-pass" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <label id="auth-again-wrap" hidden>Password again <input id="auth-again" type="password" autocomplete="new-password" maxlength="128"></label>
+        <p id="auth-error" class="error" role="alert" hidden></p>
+        <button id="btn-auth" class="btn btn-primary btn-lg" type="submit">Sign In</button>
+      </form>
+      <p class="auth-switch"><span id="auth-switch-text">New to CUORE?</span> <button id="btn-auth-switch" class="link" type="button">Create an Account</button></p>
+      <p class="fine">Accounts and reports are stored on the computer running CUORE. There is no password reset, so keep your password safe.</p>
+    </div>
+  </section>
+
+  <!-- ===================================================== MY REPORTS -->
+  <section id="screen-reports" class="screen" aria-labelledby="reports-title" hidden>
+    <header class="bar">
+      <a class="brand" href="/" aria-label="CUORE home"><img class="logo" src="/static/logo.png" alt="CUORE"></a>
+      <div class="account"><span class="who mono" data-who></span><button class="btn btn-ghost btn-sm" type="button" data-signout>Sign Out</button></div>
+    </header>
+
+    <div class="reports">
+      <div class="reports-head">
+        <div>
+          <p class="kicker">Your profile</p>
+          <h1 id="reports-title" class="headline sm">My reports</h1>
+        </div>
+        <button id="btn-reports-new" class="btn btn-primary" type="button">Start New Session</button>
+      </div>
+      <p id="reports-status" class="empty" role="status"></p>
+      <ul id="report-list" class="report-list"></ul>
+    </div>
+  </section>
+
+  <!-- ===================================================== START -->
+  <section id="screen-start" class="screen screen-start" aria-labelledby="start-title" hidden>
+    <header class="bar">
+      <a class="brand" href="/" aria-label="CUORE home"><img class="logo" src="/static/logo.png" alt="CUORE"></a>
+      <span class="bar-note mono">Runs on this computer</span>
+      <div class="account" id="start-account" hidden><span class="who mono" data-who></span><button id="btn-my-reports" class="btn btn-ghost btn-sm" type="button">My Reports</button><button class="btn btn-ghost btn-sm" type="button" data-signout>Sign Out</button></div>
     </header>
 
     <div class="start">
@@ -85,7 +130,7 @@
             <span><b>45-second quick read</b><small>Experimental. Heart rate and breathing only; no baseline or composure.</small></span>
           </label>
         </fieldset>
-        <p id="length-note" class="fine">Why the difference: each baseline needs 60 s after its first valid reading, and the blink count needs a full 60 s window.</p>
+        <p id="length-note" class="fine">Why the difference: each baseline needs 60 s after its first valid reading, and the blink baseline uses full 60 s counts.</p>
 
         <div class="cta">
           <button id="btn-start" class="btn btn-primary btn-lg" type="button">Start Calibrating</button>
@@ -99,7 +144,7 @@
       </figure>
 
       <ul class="trust">
-        <li><svg class="ic"><use href="#i-lock"/></svg>Video is processed on this computer and never stored.</li>
+        <li><svg class="ic"><use href="#i-lock"/></svg>Video is processed on this computer and never stored. Report numbers are saved to your account.</li>
         <li><svg class="ic"><use href="#i-camera"/></svg>Your browser asks before the camera turns on.</li>
         <li><svg class="ic"><use href="#i-info"/></svg>For awareness, not diagnosis. CUORE is not a medical device.</li>
       </ul>
@@ -150,7 +195,7 @@
               <li data-check="face"><span class="box"><svg><use href="#i-check"/></svg></span><b>Face</b><small>Landmarks found</small></li>
               <li data-check="heart"><span class="box"><svg><use href="#i-check"/></svg></span><b>Heart rate</b><small>≈ 10 s</small></li>
               <li data-check="breath"><span class="box"><svg><use href="#i-check"/></svg></span><b>Breathing</b><small>≈ 20 s</small></li>
-              <li data-check="blink"><span class="box"><svg><use href="#i-check"/></svg></span><b>Blinks</b><small>A full minute</small></li>
+              <li data-check="blink"><span class="box"><svg><use href="#i-check"/></svg></span><b>Blinks</b><small>About 30 s</small></li>
               <li data-check="signal"><span class="box"><svg><use href="#i-check"/></svg></span><b>Heart signal</b><small>Quality for heart rate only</small></li>
             </ul>
           </div>
@@ -281,6 +326,7 @@
         </div>
         <div class="sum-actions">
           <button id="btn-back" class="btn btn-ghost" type="button">Back to Live</button>
+          <button id="btn-reports" class="btn btn-ghost" type="button" hidden>My Reports</button>
           <div class="dl-wrap" id="dl-wrap" hidden>
             <button id="btn-dl" class="btn btn-solid" type="button" aria-expanded="false" aria-controls="dl-menu"><svg class="ic"><use href="#i-down"/></svg>Download Report</button>
             <div id="dl-menu" class="dl-menu" role="menu" hidden>
@@ -293,6 +339,10 @@
         </div>
       </header>
       <p id="dl-status" class="dl-status mono" role="status"></p>
+      <div id="save-bar" class="save-bar mono" role="status" hidden>
+        <span id="save-text"></span>
+        <button id="btn-save-retry" class="btn btn-ghost btn-sm" type="button" hidden></button>
+      </div>
 
       <p id="rep-quick" class="rep-quick" hidden></p>
 
@@ -309,7 +359,7 @@
       <div class="rep-body">
         <div class="rep-charts">
           <figure class="plot" data-plot="heart_rate">
-            <figcaption><span class="plot-t"><svg class="ic c-heart"><use href="#i-heart"/></svg>Heart rate</span><span class="meta">Solid = reliable · dotted = provisional (weak signal) · dashed line = your baseline · shaded = elevated</span></figcaption>
+            <figcaption><span class="plot-t"><svg class="ic c-heart"><use href="#i-heart"/></svg>Heart rate</span><span class="meta">Solid = reliable · dotted = provisional (weak signal or sudden jump) · dashed line = your baseline · shaded = elevated</span></figcaption>
             <div class="chart-wrap"><svg class="chart" data-trend="heart_rate" role="img" aria-label="Heart rate over this session"></svg><div class="tip-box" hidden></div></div>
             <p class="plot-stats mono" data-stats="heart_rate"></p>
           </figure>
@@ -319,7 +369,7 @@
             <p class="plot-stats mono" data-stats="breathing_rate"></p>
           </figure>
           <figure class="plot" data-plot="blink_rate">
-            <figcaption><span class="plot-t"><svg class="ic c-blink"><use href="#i-eye"/></svg>Blinks</span><span class="meta">Solid = counted over a full 60 s · dotted = counted over less (provisional)</span></figcaption>
+            <figcaption><span class="plot-t"><svg class="ic c-blink"><use href="#i-eye"/></svg>Blinks</span><span class="meta">Solid = reliable · dotted = provisional (under 30 s, face out of view or low frame rate)</span></figcaption>
             <div class="chart-wrap"><svg class="chart" data-trend="blink_rate" role="img" aria-label="Blink rate over this session"></svg><div class="tip-box" hidden></div></div>
             <p class="plot-stats mono" data-stats="blink_rate"></p>
           </figure>

@@ -1,6 +1,8 @@
 venv/
+*.db
 __pycache__/
 *.pyc
 session*.csv
 .env
 face_landmarker.task
+breathing-test*.csv

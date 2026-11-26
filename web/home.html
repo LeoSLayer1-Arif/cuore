@@ -109,7 +109,7 @@
           </div>
           <div class="j-step" role="listitem">
             <p class="j-t mono">≈ 20–60 s</p><h3>Breathing, then blinks</h3>
-            <p>Breathing needs 20 s of chest motion. Blink rate firms up when its 60 s window is full.</p>
+            <p>Breathing needs 20 s of chest motion. Blink rate is trusted from about 30 s.</p>
             <div class="mini mini-wave" aria-hidden="true"><svg viewBox="0 0 200 40" preserveAspectRatio="none"><path d="M0 20 C 20 6, 30 6, 50 20 S 80 34, 100 20 S 130 6, 150 20 S 180 34, 200 20"/></svg></div>
           </div>
           <div class="j-step" role="listitem">
@@ -158,7 +158,7 @@
           <li class="p-node">
             <span class="p-n mono">D</span><h3>Quality checks</h3>
             <p>Each value carries its own verdict: reliable, provisional or unavailable. Nothing is shown as more certain than it is.</p>
-            <p class="p-spec mono">Heart quality &gt; 0.22 · breathing SNR ≥ −3 dB</p>
+            <p class="p-spec mono">Heart quality &gt; 0.22 · breathing SNR ≥ +2 dB</p>
           </li>
           <li class="p-node">
             <span class="p-n mono">E</span><h3>Baseline, then composure</h3>
@@ -194,7 +194,7 @@
             <dl class="spec mono">
               <div><dt>Window</dt><dd>Last 30 s</dd></div>
               <div><dt>Ready after</dt><dd>20 s of motion</dd></div>
-              <div><dt>Shown when</dt><dd>Breathing peak ≥ −3 dB SNR</dd></div>
+              <div><dt>Shown when</dt><dd>Breathing peak ≥ +2 dB SNR</dd></div>
               <div><dt>Otherwise</dt><dd>“Temporarily unavailable”</dd></div>
             </dl>
           </article>
@@ -203,8 +203,8 @@
             <p>Landmarks around each eye give its openness. A blink is a brief drop below 75 % of your own open level, so it adapts to your eyes.</p>
             <dl class="spec mono">
               <div><dt>Window</dt><dd>Last 60 s</dd></div>
-              <div><dt>First estimate</dt><dd>After 10 s, provisional</dd></div>
-              <div><dt>Reliable when</dt><dd>The full 60 s is counted</dd></div>
+              <div><dt>First estimate</dt><dd>After 5 s, provisional</dd></div>
+              <div><dt>Reliable when</dt><dd>30 s counted, face in view</dd></div>
               <div><dt>Otherwise</dt><dd>Marked provisional</dd></div>
             </dl>
           </article>
@@ -325,7 +325,7 @@
         <div>
           <p class="eyebrow"><span class="n">07</span>Privacy</p>
           <h2 id="privacy-title" class="h2">Your face stays on your computer.</h2>
-          <p class="sec-sub">CUORE has no cloud service and no account. The measuring app and its server both run on your computer, and every claim below can be checked in the source.</p>
+          <p class="sec-sub">CUORE has no cloud service. Your account, your saved reports, the measuring app and its server all stay on your computer, and every claim below can be checked in the source.</p>
         </div>
         <ul class="priv">
           <li><svg class="ic"><use href="#i-lock"/></svg><div><b>Local server only</b><span>By default the CUORE server listens on 127.0.0.1, so other devices on your network can't reach it. Phone mode (<code>--lan</code>) is opt-in: it serves https on your home network, and only devices that enter the pairing code shown on your computer can connect.</span></div></li>
@@ -387,8 +387,8 @@
         </div>
         <div class="faq">
           <details><summary><span class="mono">01</span>Is CUORE a medical device?</summary><p>No. It is an experimental tool for personal awareness. Its readings are estimates from a webcam and shouldn't be used for diagnosis or treatment decisions.</p></details>
-          <details><summary><span class="mono">02</span>Why does it need about two minutes?</summary><p>Each measurement needs its own window (10 s for heart rate, 20–30 s for breathing, 60 s for blinks), and each baseline needs 60 s after its first valid reading with at least 30 s of valid data. Shortening those windows would make the numbers less trustworthy.</p></details>
-          <details><summary><span class="mono">03</span>What is the 45-second quick read?</summary><p>An experimental short session. Heart rate and usually breathing can be measured in 45 s; blink rate stays provisional, and no baseline or composure result is possible. The report says so plainly.</p></details>
+          <details><summary><span class="mono">02</span>Why does it need about two minutes?</summary><p>Each measurement needs its own window (10 s for heart rate, 20–30 s for breathing, 30–60 s for blinks), and each baseline needs 60 s after its first valid reading with at least 30 s of valid data. Shortening those windows would make the numbers less trustworthy.</p></details>
+          <details><summary><span class="mono">03</span>What is the 45-second quick read?</summary><p>An experimental short session. Heart rate, blink rate and usually breathing can be measured in 45 s, but no baseline or composure result is possible. The report says so plainly.</p></details>
           <details><summary><span class="mono">04</span>My heart signal says “weak”. What helps?</summary><p>Face a steady light source, avoid a bright window behind you, sit still and keep your face in frame. Breathing and blinks keep measuring independently in the meantime.</p></details>
           <details><summary><span class="mono">05</span>Does my video go to a server?</summary><p>Only to the CUORE server running on your own computer: directly at 127.0.0.1, or over your home Wi-Fi from a paired phone in phone mode. It analyses frames in memory and doesn't save them. There is no remote server.</p></details>
           <details><summary><span class="mono">06</span>Does it work on my phone?</summary><p>Yes, through home Wi-Fi mode. Start CUORE on your computer with <code>--lan</code>, open the address it prints on your phone, and enter the pairing code. Your phone's video goes to your own computer over your Wi-Fi, is processed in memory there, and is not sent anywhere else. Measuring entirely on the phone, without a computer, is planned.</p></details>

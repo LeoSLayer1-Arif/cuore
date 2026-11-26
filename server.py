@@ -13,6 +13,8 @@ the time they were captured, and they go through the same processing.
     POST /api/session/start  start a fresh session: new baseline, estimators reset
     POST /api/frame          one camera frame from the page (browser mode only)
     POST /api/pair           pair a device with the printed code (--lan mode only)
+         /api/account...     sign up, sign in, sign out (accounts.py)
+         /api/reports...     save and reopen your own session reports (accounts.py)
 
 Usage:
     python server.py                      # browser camera, http://127.0.0.1:5001/
@@ -20,6 +22,7 @@ Usage:
     python server.py --source webcam      # Python opens the camera itself, as before
     python server.py --hr colour          # the app's own colour-based heart rate
     python server.py --avg-seconds 90 --port 5002
+    python server.py --db my.db           # keep accounts and reports in another file
 
 Bound to 127.0.0.1 only, unless --lan is given (then this computer's home-network
 address, https, and every device must pair). Press Ctrl+C to stop.
@@ -48,6 +51,8 @@ import numpy as np
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 
 import app as vs
+from accounts import register_routes
+from database import DEFAULT_PATH, Database
 from vitals import HR_FS, RESP_FS, BlinkCounter, HeartRateEstimator, RespirationEstimator
 
 HOST = "127.0.0.1"
@@ -153,6 +158,42 @@ class Baseline:
         return min(BASELINE_SEC, max(started)) if started else None
 
 
+class HeartJumpCheck:
+    """Flags a good-quality heart rate that is far from the recent readings.
+
+    A resting heart doesn't change by more than MAX_JUMP bpm from one second to the
+    next, so a reading like that is almost always a motion or lighting error. It is
+    kept and shown, but as provisional, and stays out of averages and baselines.
+
+    The comparison level is the median of the last RECENT good-quality readings,
+    INCLUDING flagged ones. A one-off spike can't move that median, but a lasting
+    change (standing up, exercise) does within about MIN_HISTORY readings, so real
+    changes are never held back for good.
+    """
+    MAX_JUMP = 15.0       # bpm
+    RECENT = 10
+    MIN_HISTORY = 5
+
+    def __init__(self):
+        self.recent = deque(maxlen=self.RECENT)
+        self.last = None
+        self.jump = False
+        self.reference = None
+
+    def check(self, bpm, good):
+        """Call on every frame. True while the current reading is flagged."""
+        if bpm is None or not good:
+            self.jump = False
+            return False
+        if bpm != self.last:                  # rPPG gives a new value about once a second
+            self.last = bpm
+            self.reference = float(np.median(self.recent)) if self.recent else None
+            self.jump = (len(self.recent) >= self.MIN_HISTORY
+                         and abs(bpm - self.reference) > self.MAX_JUMP)
+            self.recent.append(bpm)
+        return self.jump
+
+
 def evaluate_composure(base_blink, base_breath, base_heart, blink, breath, heart):
     """Compare current readings to whichever baselines are ready. All the rules live here.
 
@@ -236,6 +277,8 @@ def default_readings(source, session_id):
         "error": None,
         "session": {"id": session_id, "source": source, "elapsed": None},
         "heart_in_average": False,
+        "heart_jump": False,          # good quality, but far from the recent readings: provisional
+        "heart_jump_from": None,      # the recent level it was compared with
         "heart_rate": None,
         "hr_source": None,
         "heart_snr_db": None,
@@ -271,6 +314,15 @@ class SharedState:
         self.readings = default_readings(source, self.session_id)
         self.jpeg = None
         self.jpeg_id = 0
+        self.viewers = 0                   # open /video streams
+
+    def add_viewer(self, change):
+        with self.lock:
+            self.viewers += change
+
+    def has_viewers(self):
+        with self.lock:
+            return self.viewers > 0
 
     def set_readings(self, **values):
         with self.lock:
@@ -410,9 +462,11 @@ class Session:
         self.breathing = RespirationEstimator(channel_names=("chest", "head"))
         self.blinks = BlinkCounter()
         self.chest = vs.ChestMotion()
-        self.motion = vs.MotionPulseTracker()
+        # No MotionPulseTracker here: app.py's head/neck motion tracking fed no reading
+        # in this server and cost about 15 ms per frame.
         self.average = vs.AverageBpmMonitor(args.avg_seconds)
         self.baseline = Baseline()
+        self.jumps = HeartJumpCheck()
         self.last_update = None
         self.last_face_time = -1e9
         self.processed_times = deque(maxlen=60)
@@ -485,7 +539,6 @@ def processing_loop(args, shared, stop, source):
                     s.heart.reset()
                     s.breathing.reset()
                     s.chest.reset()
-                    s.motion.reset()
                 s.last_face_time = now
 
                 h, w = frame.shape[:2]
@@ -508,11 +561,11 @@ def processing_loop(args, shared, stop, source):
                        + vs.eye_aspect_ratio(points, vs.RIGHT_EYE)) / 2
                 s.blinks.update(now, ear)
 
-                # Motion tracking runs on the full-resolution frame, so scale the landmarks up.
-                full = source.full_frame
-                to_full = np.array([full.shape[1] / w, full.shape[0] / h], dtype=np.float32)
-                s.motion.update(now, cv2.cvtColor(full, cv2.COLOR_BGR2GRAY), points * to_full)
-
+            # The annotated picture is only for /video (the full-screen view, or webcam
+            # mode's preview). Drawing and compressing it took about 13 ms per frame, so
+            # it is skipped while nobody is watching. Readings don't depend on it.
+            watched = shared.has_viewers()
+            if face_found and watched:
                 if rppg_hr is None:
                     cv2.polylines(frame, polygons, True, vs.GREEN, 1)
                 elif rppg_hr.box is not None:
@@ -522,11 +575,6 @@ def processing_loop(args, shared, stop, source):
                 if s.chest.box is not None:
                     x0, y0, x1, y1 = s.chest.box
                     cv2.rectangle(frame, (x0, y0), (x1, y1), vs.BLUE, 1)
-                for region in s.motion.regions.values():      # back to display size
-                    outlines = [(outline / to_full).astype(np.int32) for outline in region.outlines]
-                    cv2.polylines(frame, outlines, True, vs.MAGENTA, 1)
-                    for x, y in region.points / to_full:
-                        cv2.circle(frame, (int(x), int(y)), 1, vs.MAGENTA, -1)
 
             ticked = False
             if now - s.last_update >= vs.UPDATE_EVERY_SEC:
@@ -544,6 +592,10 @@ def processing_loop(args, shared, stop, source):
 
             live_bpm = bpm if face_found else None
             s.average.update(now, live_bpm)          # pauses while there is no reading
+            # A good-quality reading far from the recent ones is shown as provisional.
+            heart_jump = s.jumps.check(live_bpm, status_code == "good")
+            if heart_jump:
+                status = ("Sudden jump, provisional", vs.YELLOW)
 
             # Dashboard, identical to app.py.
             hr_source = rppg_hr.model_name if rppg_hr is not None else "colour"
@@ -557,27 +609,23 @@ def processing_loop(args, shared, stop, source):
             notes = [fps_text + ("  (need 15+)" if fps < 15 else "")]
             if face_found and s.chest.box is None:
                 notes.append("Tip: sit back so your shoulders show")
-            if face_found:
-                head_n = len(s.motion.regions["head"].points)
-                neck_n = len(s.motion.regions["neck"].points)
-                notes.append(f"Motion points: head {head_n}, neck {neck_n}")
 
             if rppg_hr is not None:
                 pulse_wave, pulse_fs = rppg_hr.waveform, rppg_hr.fs
             else:
                 pulse_wave, pulse_fs = s.heart.waveform, HR_FS
 
-            h, w = frame.shape[:2]
-            display = frame
-            if w != vs.DISPLAY_WIDTH:
-                display = cv2.resize(frame, (vs.DISPLAY_WIDTH, round(h * vs.DISPLAY_WIDTH / w)),
-                                     interpolation=cv2.INTER_LINEAR)
-            vs.draw_dashboard(display, now, live_bpm, hr_source, s.average, rows, status, notes,
-                              pulse_wave, pulse_fs, s.breathing.waveform)
-
-            ok, jpeg = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-            if ok:
-                shared.set_jpeg(jpeg.tobytes())
+            if watched:
+                h, w = frame.shape[:2]
+                display = frame
+                if w != vs.DISPLAY_WIDTH:
+                    display = cv2.resize(frame, (vs.DISPLAY_WIDTH, round(h * vs.DISPLAY_WIDTH / w)),
+                                         interpolation=cv2.INTER_LINEAR)
+                vs.draw_dashboard(display, now, live_bpm, hr_source, s.average, rows, status, notes,
+                                  pulse_wave, pulse_fs, s.breathing.waveform)
+                ok, jpeg = cv2.imencode(".jpg", display, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+                if ok:
+                    shared.set_jpeg(jpeg.tobytes())
 
             # The blink rate is a count over the last 60 s. Until 60 s have passed it is
             # extrapolated from a few seconds and swings wildly (one blink in 10 s reads as
@@ -587,7 +635,7 @@ def processing_loop(args, shared, stop, source):
             # Reliable readings only. Provisional ones (a weak heart signal, breathing from
             # head motion because the shoulders aren't in view) are shown, but they never go
             # into a baseline or the composure comparison.
-            heart_ok = live_bpm if status_code == "good" else None
+            heart_ok = live_bpm if status_code == "good" and not heart_jump else None
             breath_ok = (resp_rate if (resp_rate is not None and face_found
                                        and s.breathing.channel_name == "chest") else None)
             if ticked:
@@ -619,7 +667,10 @@ def processing_loop(args, shared, stop, source):
             shared.set_readings(
                 session={"id": s.id, "source": args.source, "elapsed": round(elapsed, 3)},
                 heart_rate=_num(live_bpm),
-                heart_in_average=live_bpm is not None and counts_toward_average(elapsed, status_code),
+                heart_in_average=(live_bpm is not None and not heart_jump
+                                  and counts_toward_average(elapsed, status_code)),
+                heart_jump=heart_jump,
+                heart_jump_from=_num(s.jumps.reference) if heart_jump else None,
                 hr_source=hr_source,
                 heart_snr_db=_num(s.heart.snr_db) if rppg_hr is None else None,
                 signal_quality=_num(rppg_hr.sqi) if rppg_hr is not None else None,
@@ -797,7 +848,7 @@ def needs_pairing(path):
     return (path.startswith("/api/") and path != "/api/pair") or path == "/video"
 
 
-def create_app(shared, port, browser_source, lan=None):
+def create_app(shared, port, browser_source, lan=None, db=None):
     web = Flask(__name__, static_folder=WEB_DIR, static_url_path="/static")
     web.config["MAX_CONTENT_LENGTH"] = MAX_FRAME_BYTES
     if lan:
@@ -896,26 +947,35 @@ def create_app(shared, port, browser_source, lan=None):
     @web.get("/video")
     def video():
         def stream():
-            last_id = 0
-            while True:
-                jpeg, new_id = shared.wait_jpeg(last_id)
-                if jpeg is None or new_id == last_id:
-                    if not shared.get_readings()["running"]:
-                        return                        # processing has stopped; end the stream
-                    continue
-                last_id = new_id
-                yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
-                       b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
-                       + jpeg + b"\r\n")
+            # Counted while open: the processing loop draws the picture only for viewers.
+            # The count drops when the viewer leaves (the next write fails and closes this).
+            shared.add_viewer(+1)
+            try:
+                last_id = shared.wait_jpeg(-1, timeout=0)[1]   # skip a picture left from before
+                while True:
+                    jpeg, new_id = shared.wait_jpeg(last_id)
+                    if jpeg is None or new_id == last_id:
+                        if not shared.get_readings()["running"]:
+                            return                    # processing has stopped; end the stream
+                        continue
+                    last_id = new_id
+                    yield (b"--frame\r\nContent-Type: image/jpeg\r\n"
+                           b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
+                           + jpeg + b"\r\n")
+            finally:
+                shared.add_viewer(-1)
 
         return Response(stream(), mimetype="multipart/x-mixed-replace; boundary=frame",
                         headers={"Cache-Control": "no-store"})
+
+    if db is not None:
+        register_routes(web, db, secure_cookie=bool(lan))
 
     return web
 
 
 # app.py names this server relies on. Fails clearly if a different app.py sits next to it.
-REQUIRED_FROM_APP = ("CameraSource", "RppgHeartRate", "ChestMotion", "MotionPulseTracker",
+REQUIRED_FROM_APP = ("CameraSource", "RppgHeartRate", "ChestMotion",
                      "AverageBpmMonitor", "draw_dashboard", "DISPLAY_WIDTH",
                      "create_landmarker", "to_pixels", "region_polygon", "region_mean_rgb",
                      "eye_aspect_ratio", "rate_from_times", "MODEL_PATH",
@@ -951,6 +1011,8 @@ def parse_args():
                         help="home Wi-Fi mode: serve https on this computer's local network address so a "
                              "phone on the same Wi-Fi can pair and measure. Video comes to this computer "
                              "only. Off by default.")
+    parser.add_argument("--db", default=DEFAULT_PATH, metavar="FILE",
+                        help="database file for accounts and saved reports (default: ~/.cuore/cuore.db)")
     args = parser.parse_args()
     if args.avg_seconds < 10:
         parser.error("--avg-seconds must be at least 10")
@@ -962,6 +1024,8 @@ def parse_args():
 def main():
     args = parse_args()
     check_app_version()
+    db = Database(args.db)
+    print(f"Accounts and reports are saved in {db.path}")
     shared = SharedState(args.source)
     browser_source = BrowserSource() if args.source == "browser" else None
     stop = threading.Event()
@@ -986,7 +1050,7 @@ def main():
     else:
         print(f"Open http://{HOST}:{args.port}/  (Ctrl+C to stop)")
     try:
-        create_app(shared, args.port, browser_source, lan).run(
+        create_app(shared, args.port, browser_source, lan, db).run(
             host=host, port=args.port, debug=False, threaded=True, use_reloader=False, ssl_context=ssl_context)
     finally:
         stop.set()

@@ -291,7 +291,9 @@ class RespirationEstimator:
     a 30 s window is about 2 breaths per minute.
     """
 
-    def __init__(self, channel_names, window_sec=30.0, min_sec=20.0, min_snr_db=-3.0,
+    # min_snr_db is the pass line. At -3 dB, signals with no breathing in them still
+    # passed almost every time, so it is +2 dB: fewer readings, fewer false ones.
+    def __init__(self, channel_names, window_sec=30.0, min_sec=20.0, min_snr_db=2.0,
                  stale_sec=1.0):
         self.channel_names = channel_names
         self.buffer = RollingBuffer(window_sec)
@@ -394,6 +396,6 @@ class BlinkCounter:
         if self.start is None:
             return None
         elapsed = min(self.window_sec, t - self.start)
-        if elapsed < 10.0:
+        if elapsed < 5.0:            # too little to turn into a per-minute figure
             return None
         return len(self.blink_times) * 60.0 / elapsed

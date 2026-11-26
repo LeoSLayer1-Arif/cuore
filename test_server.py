@@ -244,3 +244,32 @@ def test_processing_loop_times_samples_from_the_first_frame():
     assert "elapsed = now - s.started" in src
     assert "counts_toward_average(elapsed, status_code)" in src
     assert server.Session.__init__.__code__.co_names.count("started") == 1   # reset per Session object
+
+
+# ----- heart-rate jump check -----
+
+def test_a_one_off_heart_spike_is_flagged_but_steady_readings_are_not():
+    check = server.HeartJumpCheck()
+    for bpm in (70.0, 71.0, 72.0, 70.5, 71.5, 72.5):
+        assert check.check(bpm, good=True) is False
+    assert check.check(151.0, good=True) is True          # the spike from a real session
+    assert check.check(151.0, good=True) is True          # same reading on the next frame: still flagged
+    assert check.check(71.0, good=True) is False          # back to normal straight away
+
+
+def test_a_lasting_heart_rate_change_is_accepted_within_a_few_seconds():
+    check = server.HeartJumpCheck()
+    for i in range(10):
+        check.check(70.0 + i % 3 * 0.5, good=True)
+    flagged = [check.check(95.0 + i % 3 * 0.5, good=True) for i in range(10)]
+    assert flagged[0] is True and flagged[-1] is False      # never held back for good
+    assert sum(flagged) <= check.MIN_HISTORY + 1
+
+
+def test_weak_or_missing_heart_readings_are_never_flagged_as_jumps():
+    check = server.HeartJumpCheck()
+    for bpm in (70.0, 71.0, 72.0, 70.5, 71.5):
+        check.check(bpm, good=True)
+    assert check.check(140.0, good=False) is False         # already provisional for its quality
+    assert check.check(None, good=True) is False
+    assert len(check.recent) == 5                           # and they don't move the comparison level
