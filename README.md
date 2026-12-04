@@ -16,6 +16,17 @@ Camera-based heart rate, breathing rate and blink rate. It reads the tiny color 
 | `requirements.txt` | Dependencies |
 | `LICENSE` | MIT License for this project's code |
 
+## Website
+
+`server.py` serves a website (FastAPI) that shows the same measurements in the browser.
+
+```bash
+pip install -r requirements.txt
+python server.py                # open http://127.0.0.1:8000
+```
+
+Click **Start Calibrating** on the home page. The camera opens, a 10 second calibration runs, then the 1 minute average is recorded. The dashboard shows live BPM, the pulse wave, the average BPM, a camera preview, breathing rate and blink rate. It accepts the same camera options as `app.py` (`--camera`, `--hr`, `--rppg-model`, `--avg-seconds`, `--screen`) plus `--host` and `--port`. Frontend files are in `web/`.
+
 ## How it works
 
 The app has two heart-rate modes, chosen with `--hr`:
