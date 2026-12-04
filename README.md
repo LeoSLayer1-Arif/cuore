@@ -7,14 +7,14 @@ CUORE measures **heart rate, breathing and blinks from an ordinary webcam**, lea
 > [!WARNING]
 > CUORE is a hackathon prototype, not a medical device. Don't use its readings to diagnose, treat or make health decisions.
 
-This is the **`web-ui` branch**: a browser app served by a small local Python server, plus the product website. The original desktop app (an OpenCV window, `app.py`) still runs here too; see [Desktop window and tools](#desktop-window-and-tools). This branch and `main` have separate histories.
+This is the **`cuore_v2` branch**: a browser app served by a small local Python server, plus the product website. The original desktop app (an OpenCV window, `app.py`) still runs here too; see [Desktop window and tools](#desktop-window-and-tools).
 
 ## Quick start (macOS, Linux, Windows)
 
 You need Python 3.12, a webcam and about 2 GB of disk space. On a Mac without Python 3.12: `brew install python@3.12`.
 
 ```bash
-git clone -b web-ui https://github.com/LeoSLayer1-Arif/cuore.git
+git clone -b cuore_v2 https://github.com/LeoSLayer1-Arif/cuore.git
 cd cuore
 python3.12 -m venv venv
 venv/bin/pip install -r requirements.txt
@@ -24,7 +24,7 @@ venv/bin/python server.py
 On Windows (PowerShell):
 
 ```powershell
-git clone -b web-ui https://github.com/LeoSLayer1-Arif/cuore.git
+git clone -b cuore_v2 https://github.com/LeoSLayer1-Arif/cuore.git
 cd cuore
 py -3.12 -m venv venv
 venv\Scripts\pip install -r requirements.txt
