@@ -132,6 +132,13 @@
         </fieldset>
         <p id="length-note" class="fine">Why the difference: each baseline needs 60 s after its first valid reading, and the blink baseline uses full 60 s counts.</p>
 
+        <!-- browsers name cameras only after camera permission; until then the button asks for it. The choice is remembered in this browser -->
+        <div id="camera-pick" class="camera-pick" hidden>
+          <label class="kicker" for="camera-select">Camera</label>
+          <select id="camera-select" hidden></select>
+          <button id="btn-camera-list" class="btn btn-ghost" type="button" hidden>Show my cameras</button>
+        </div>
+
         <div class="cta">
           <button id="btn-start" class="btn btn-primary btn-lg" type="button">Start Calibrating</button>
           <span class="cta-note mono">Camera required</span>

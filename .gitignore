@@ -6,3 +6,4 @@ session*.csv
 .env
 face_landmarker.task
 breathing-test*.csv
+.venv/

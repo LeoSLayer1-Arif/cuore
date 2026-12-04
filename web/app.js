@@ -145,12 +145,67 @@ async function serverSource() {
   return (await r.json()).session.source;
 }
 
+// ---------------------------------------------------------------- camera picker
+// The chosen camera is remembered in this browser only. "" means the browser chooses.
+const CAMERA_KEY = "cuore.camera";
+function savedCamera() { try { return localStorage.getItem(CAMERA_KEY) || ""; } catch { return ""; } }
+function saveCamera(id) {
+  try { if (id) localStorage.setItem(CAMERA_KEY, id); else localStorage.removeItem(CAMERA_KEY); } catch {}
+}
+
+// Browsers give camera names only while this page has camera permission. Without names the
+// row shows a button that asks for permission and then lists the cameras.
+async function listCameras() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  let all;
+  try { all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput"); }
+  catch { return; }
+  const box = $("camera-pick"), sel = $("camera-select"), btn = $("btn-camera-list");
+  const cams = all.filter((d) => d.label && d.deviceId);
+  box.hidden = all.length === 0;
+  sel.hidden = cams.length === 0;
+  btn.hidden = cams.length > 0;
+  if (!cams.length) return;
+  const want = savedCamera();
+  sel.replaceChildren(new Option("Browser default", ""), ...cams.map((c) => new Option(c.label, c.deviceId)));
+  sel.value = cams.some((c) => c.deviceId === want) ? want : "";
+}
+
+async function askCameraNames() {
+  $("start-error").hidden = true;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    for (const t of s.getTracks()) t.stop();
+  } catch (e) {
+    $("start-error").textContent = cameraError(e);
+    $("start-error").hidden = false;
+    return;
+  }
+  await listCameras();
+  if (!$("camera-select").hidden) $("camera-select").focus();
+}
+
+function onCameraPick() {
+  saveCamera($("camera-select").value);
+  // a camera left open on the start screen is reopened with the new choice at the next start
+  if (app.stream && app.screen === "start") stopCamera();
+}
+
 async function openCamera() {
-  app.stream = await navigator.mediaDevices.getUserMedia({
-    // front camera on phones; resolution and frame rate requests are unchanged from desktop
-    video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-    audio: false,
-  });
+  // front camera on phones; resolution and frame rate requests are unchanged from desktop
+  const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  const id = savedCamera();
+  try {
+    app.stream = await navigator.mediaDevices.getUserMedia({
+      video: id ? { ...base, deviceId: { exact: id } } : { ...base, facingMode: "user" },
+      audio: false,
+    });
+  } catch (e) {
+    if (!id || !["OverconstrainedError", "NotFoundError"].includes(e.name)) throw e;
+    saveCamera("");           // the chosen camera is unplugged or gone; let the browser choose
+    app.stream = await navigator.mediaDevices.getUserMedia({ video: { ...base, facingMode: "user" }, audio: false });
+  }
+  listCameras();              // names are available now that permission is granted
   for (const track of app.stream.getVideoTracks()) {
     track.addEventListener("ended", cameraLost);
     // iOS and Android mute the track during interruptions (a call, Control Centre, another app)
@@ -1573,6 +1628,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   $("btn-start").addEventListener("click", onStart);
+  $("camera-select").addEventListener("change", onCameraPick);
+  $("btn-camera-list").addEventListener("click", askCameraNames);
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener("devicechange", listCameras);   // a camera plugged in or out
+  }
+  listCameras();
   $("btn-cancel").addEventListener("click", () => { stopCamera(); showScreen("start"); });
   $("btn-recal").addEventListener("click", async () => {
     try { await startSession(); showScreen("calibrate"); }
